@@ -17,10 +17,9 @@ import javafx.scene.image.PixelWriter;
 import javafx.scene.image.WritableImage;
 
 /**
- * The playing episode's artwork on the app's icons. The tray icon keeps the app icon as a frame
- * with the artwork drawn into the middle of it, so it is still recognisable as AntennaPod at a
- * glance. The taskbar button gets the artwork as a badge over its corner instead, see
- * {@link #badge}.
+ * The playing episode's artwork on the app's icons. The taskbar button gets the artwork as a
+ * badge over its corner, see {@link #badge}. {@link #compose} draws it into the middle of the app
+ * icon instead; the tray icon no longer uses that and always shows the plain app icon.
  */
 final class TaskbarIcon {
     /** How much of the icon's edge the artwork takes up, leaving the app icon as a frame. */

@@ -2,7 +2,6 @@ package de.danoeh.antennapod.desktop;
 
 import java.awt.AWTException;
 import java.awt.Color;
-import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.Font;
 import java.awt.Graphics2D;
@@ -31,12 +30,10 @@ import java.awt.RenderingHints;
 import java.awt.SystemTray;
 import java.awt.TrayIcon;
 import java.awt.event.ActionListener;
-import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.List;
 import javafx.application.Platform;
 import javafx.scene.image.Image;
-import javafx.scene.image.PixelReader;
 
 public final class TrayManager {
     public interface Callbacks {
@@ -79,28 +76,31 @@ public final class TrayManager {
     private Node progressTrack;
     private double paintedTrackPercent = -1;
     private boolean traySeeking;
-    private BufferedImage defaultIcon;
     private java.awt.Image currentIcon;
     private Image pendingArtwork;
     /** The artwork of the latest update; a load that finishes later only counts if it is this one. */
     private volatile Image wantedArtwork;
-    /** The tray icon without the progress fill, rebuilt when the artwork changes. */
+    /** The tray icon with nothing loaded: always the plain app icon, never the episode artwork. */
     private BufferedImage iconBase;
-    /** Last position/duration reported, so the icon fill can follow playback. */
-    private int lastPositionMs;
-    private int lastDurationMs;
-    /** Progress fraction already drawn, so the icon is only rebuilt on visible movement. */
-    private double paintedProgress = -1;
-    /** The blue the played run is drawn in, matching the placeholder icon. */
-    private static final Color PROGRESS_FILL = new Color(0x1F, 0x6F, 0xEB);
-    /** The dark run behind the fill and the unplayed remainder of the bar. */
-    private static final Color PROGRESS_REST = new Color(0x00, 0x00, 0x00, 170);
+    /** The app icon with a full blue bar along the bottom, shown while an episode plays. */
+    private BufferedImage playingIcon;
+    /** The app icon with a full amber bar, shown while an episode is loaded but paused. */
+    private BufferedImage pausedIcon;
+    /** The state the last update reported, which picks one of the icons above. */
+    private boolean playing;
+    private boolean loaded;
+    /** The blue the bar shows while playing, matching the placeholder icon. */
+    static final Color STATE_PLAYING = new Color(0x1F, 0x6F, 0xEB);
+    /** The amber the taskbar button's progress turns while paused, so both say the same thing. */
+    static final Color STATE_PAUSED = new Color(0xFF, 0xB9, 0x00);
 
     public boolean init(Callbacks callbacks) {
         if (!SystemTray.isSupported()) {
             return false;
         }
-        defaultIcon = createDefaultIcon();
+        iconBase = createDefaultIcon(SystemTray.getSystemTray().getTrayIconSize().width);
+        playingIcon = withStateBar(iconBase, STATE_PLAYING);
+        pausedIcon = withStateBar(iconBase, STATE_PAUSED);
         controlsWindow = new Stage(StageStyle.UNDECORATED);
         controlsWindow.setAlwaysOnTop(true);
         controlsWindow.setResizable(false);
@@ -139,7 +139,7 @@ public final class TrayManager {
                 DesktopPreferences.setMiniPlayerPosition(controlsWindow.getX(), controlsWindow.getY());
             }
         });
-        trayIcon = new TrayIcon(defaultIcon, "AntennaPod Desktop");
+        trayIcon = new TrayIcon(iconBase, "AntennaPod Desktop");
         // The Windows convention for notification-area icons: a click opens the icon's flyout
         // (here the playback controls), a right-click the standard shortcut menu, which is where
         // Exit lives, and a double-click the app itself.
@@ -336,9 +336,6 @@ public final class TrayManager {
             elapsedLabel.setText("");
             totalLabel.setText("");
             paintProgressTrack(0, 0);
-            lastPositionMs = 0;
-            lastDurationMs = 0;
-            repaintTrayIcon();
             return;
         }
         progressSlider.setDisable(false);
@@ -349,9 +346,6 @@ public final class TrayManager {
         elapsedLabel.setText(formatTime(positionMs));
         totalLabel.setText(formatTime(durationMs));
         paintProgressTrack(positionMs, durationMs);
-        lastPositionMs = Math.max(positionMs, 0);
-        lastDurationMs = durationMs;
-        repaintTrayIcon();
     }
 
     /**
@@ -568,6 +562,8 @@ public final class TrayManager {
             return;
         }
         boolean hasEpisode = nowPlaying != null && !nowPlaying.isEmpty();
+        this.playing = playing;
+        this.loaded = hasEpisode;
         playPauseButton.setGraphic(Icons.tint(playing ? Icons.pause(PLAY_ICON_SIZE)
                 : Icons.play(PLAY_ICON_SIZE), ON_ACCENT));
         playPauseButton.setAccessibleText(playing ? Messages.get("player.pause") : Messages.get("common.play"));
@@ -595,7 +591,8 @@ public final class TrayManager {
             trayIcon.setToolTip(truncate(tooltip, 120));
         });
         wantedArtwork = artwork;
-        applyArtwork(artwork);
+        watchArtwork(artwork);
+        repaintTrayIcon();
     }
 
     private void setEpisodeControlsDisabled(boolean disabled) {
@@ -632,67 +629,44 @@ public final class TrayManager {
         }
     }
 
-    private void applyArtwork(Image artwork) {
-        if (artwork == null || artwork.isError() || artwork.getProgress() < 1) {
-            iconBase = defaultIcon;
-            lastDurationMs = 0;
-            paintedProgress = -1;
-            setIcon(defaultIcon);
-            if (artwork != null && !artwork.isError() && artwork.getProgress() < 1
-                    && artwork != pendingArtwork) {
-                pendingArtwork = artwork;
-                artwork.progressProperty().addListener((obs, oldProgress, progress) -> {
-                    // the episode may have changed while this loaded; its art must not come back
-                    if (progress.doubleValue() >= 1 && !artwork.isError() && artwork == wantedArtwork) {
-                        applyArtwork(artwork);
-                        if (artworkView != null) {
-                            artworkView.setImage(artwork);
-                        }
-                    }
-                });
-            }
+    /** Artwork still loading goes into the controls' header once it arrives, if it is still wanted. */
+    private void watchArtwork(Image artwork) {
+        if (artwork == null || artwork.isError() || artwork.getProgress() >= 1
+                || artwork == pendingArtwork) {
             return;
         }
-        iconBase = composeBase(artwork);
-        paintedProgress = -1;
-        repaintTrayIcon();
+        pendingArtwork = artwork;
+        artwork.progressProperty().addListener((obs, oldProgress, progress) -> {
+            // the episode may have changed while this loaded; its art must not come back
+            if (progress.doubleValue() >= 1 && !artwork.isError() && artwork == wantedArtwork
+                    && artworkView != null) {
+                artworkView.setImage(artwork);
+            }
+        });
     }
 
     /**
-     * Draws the played fraction as a filled bar along the bottom of the tray icon, so progress
-     * stays visible even when the controls window is closed.
+     * Shows the playback state on the tray icon, so it stays visible even when the controls
+     * window is closed: a full bar along the bottom, blue while playing and amber while paused
+     * (as the taskbar button's progress turns while paused), and no bar with nothing loaded.
      */
     private void repaintTrayIcon() {
-        BufferedImage base = iconBase;
-        if (trayIcon == null || base == null) {
+        if (trayIcon == null || iconBase == null) {
             return;
         }
-        if (lastDurationMs <= 0) {
-            paintedProgress = -1;
-            setIcon(base);
-            return;
-        }
-        double fraction = Math.max(0, Math.min(1, lastPositionMs / (double) lastDurationMs));
-        if (Math.abs(fraction - paintedProgress) < 0.02) {
-            // position ticks arrive many times a second; only rebuild on visible movement
-            return;
-        }
-        paintedProgress = fraction;
-        setIcon(withProgress(base, fraction));
+        setIcon(!loaded ? iconBase : playing ? playingIcon : pausedIcon);
     }
 
-    static BufferedImage withProgress(BufferedImage base, double fraction) {
+    /** The icon with a full-width bar of the given colour along its bottom edge. */
+    static BufferedImage withStateBar(BufferedImage base, Color fill) {
         int width = base.getWidth();
         int height = base.getHeight();
         BufferedImage icon = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = icon.createGraphics();
         g.drawImage(base, 0, 0, null);
         int barHeight = Math.max(2, height / 6);
-        int barY = height - barHeight;
-        g.setColor(PROGRESS_REST);
-        g.fillRect(0, barY, width, barHeight);
-        g.setColor(PROGRESS_FILL);
-        g.fillRect(0, barY, (int) Math.round(width * fraction), barHeight);
+        g.setColor(fill);
+        g.fillRect(0, height - barHeight, width, barHeight);
         g.dispose();
         return icon;
     }
@@ -709,58 +683,6 @@ public final class TrayManager {
         });
     }
 
-    private BufferedImage composeBase(Image artwork) {
-        BufferedImage source = toBufferedImage(artwork);
-        if (source == null) {
-            return defaultIcon;
-        }
-        Dimension traySize = SystemTray.getSystemTray().getTrayIconSize();
-        int width = Math.max(traySize.width, 16);
-        int height = Math.max(traySize.height, 16);
-        if (!TaskbarIcon.isEnabled()) {
-            // the escape hatch: the artwork on its own, the way the tray drew it before
-            return toTrayIcon(source, width, height);
-        }
-        // the same icon the taskbar button shows: the app icon with the artwork in the middle
-        return TaskbarIcon.compose(TaskbarIcon.scale(defaultIcon, width, height), source);
-    }
-
-    static BufferedImage toTrayIcon(BufferedImage source, int width, int height) {
-        BufferedImage scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = scaled.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setClip(new RoundRectangle2D.Float(0, 0, width, height, width / 3f, height / 3f));
-        double scale = Math.min((double) width / source.getWidth(),
-                (double) height / source.getHeight());
-        int drawWidth = Math.max(1, (int) Math.round(source.getWidth() * scale));
-        int drawHeight = Math.max(1, (int) Math.round(source.getHeight() * scale));
-        g.drawImage(source, (width - drawWidth) / 2, (height - drawHeight) / 2,
-                drawWidth, drawHeight, null);
-        g.dispose();
-        return scaled;
-    }
-
-    private static BufferedImage toBufferedImage(Image image) {
-        PixelReader reader = image.getPixelReader();
-        if (reader == null) {
-            return null;
-        }
-        int width = (int) image.getWidth();
-        int height = (int) image.getHeight();
-        if (width <= 0 || height <= 0) {
-            return null;
-        }
-        BufferedImage buffered = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                buffered.setRGB(x, y, reader.getArgb(x, y));
-            }
-        }
-        return buffered;
-    }
-
     private static String truncate(String text, int max) {
         return text.length() > max ? text.substring(0, max - 3) + "…" : text;
     }
@@ -769,9 +691,23 @@ public final class TrayManager {
         return event -> Platform.runLater(action);
     }
 
-    private static BufferedImage createDefaultIcon() {
+    /** The app icon sizes shipped as PNGs, smallest first. */
+    private static final int[] APP_ICON_SIZES = {32, 48, 64, 128, 256};
+
+    /**
+     * The app icon for the tray: the 32 px frame, or a larger one where the tray asks for more,
+     * so the icon and its progress bar stay sharp on high-DPI screens.
+     */
+    private static BufferedImage createDefaultIcon(int traySize) {
+        int size = APP_ICON_SIZES[APP_ICON_SIZES.length - 1];
+        for (int candidate : APP_ICON_SIZES) {
+            if (candidate >= traySize) {
+                size = candidate;
+                break;
+            }
+        }
         try (java.io.InputStream stream =
-                     TrayManager.class.getResourceAsStream("/icons/app-icon-32.png")) {
+                     TrayManager.class.getResourceAsStream("/icons/app-icon-" + size + ".png")) {
             if (stream != null) {
                 BufferedImage loaded = javax.imageio.ImageIO.read(stream);
                 if (loaded != null) {
@@ -781,18 +717,18 @@ public final class TrayManager {
         } catch (Exception e) {
             // fall through to the drawn placeholder
         }
-        int size = 32;
-        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        int placeholder = 32;
+        BufferedImage image = new BufferedImage(placeholder, placeholder, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setColor(new java.awt.Color(0x1F, 0x6F, 0xEB));
-        g.fillRoundRect(0, 0, size, size, 8, 8);
+        g.fillRoundRect(0, 0, placeholder, placeholder, 8, 8);
         g.setColor(java.awt.Color.WHITE);
         g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 15));
         java.awt.FontMetrics metrics = g.getFontMetrics();
         String text = "AP";
-        int x = (size - metrics.stringWidth(text)) / 2;
-        int y = (size - metrics.getHeight()) / 2 + metrics.getAscent();
+        int x = (placeholder - metrics.stringWidth(text)) / 2;
+        int y = (placeholder - metrics.getHeight()) / 2 + metrics.getAscent();
         g.drawString(text, x, y);
         g.dispose();
         return image;
