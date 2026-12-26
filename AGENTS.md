@@ -56,7 +56,12 @@ app\build\install\app\bin\app.bat               :: run the installed distributio
 - Both modules use the Java 17 toolchain; JavaFX 21.0.4 via the
   `org.openjfx.javafxplugin` Gradle plugin (`app` only).
 - Run task adds `--enable-native-access=javafx.media`; keep that flag when
-  launching directly.
+  launching directly. It also adds `-Dfile.encoding=COMPAT` (as do
+  `package.ps1` and `applicationDefaultJvmArgs`): AWT draws the tray menu,
+  tooltip and balloon through the platform encoding, and JDK 18+ defaults
+  `file.encoding` to UTF-8 (JEP 400), which renders Chinese text as boxes.
+  Keep the flag whenever the JVM is launched directly; code IO stays explicit
+  UTF-8 and does not rely on the default charset.
 - `gradlew :app:run -Pportable=<folder>` runs on a separate profile (portable
   mode: library, downloads and settings in that folder). Use it to try anything
   that subscribes, syncs or deletes; a plain run works on the real library in

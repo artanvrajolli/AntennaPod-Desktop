@@ -18,6 +18,9 @@ javafx {
 
 application {
     mainClass.set('de.danoeh.antennapod.desktop.Launcher')
+    // AWT renders the tray menu/tooltip via the platform encoding; COMPAT keeps it in step
+    // with the charset (JDK 18+ defaults to UTF-8, which shows Chinese text as boxes).
+    applicationDefaultJvmArgs = ['-Dfile.encoding=COMPAT']
 }
 
 dependencies {
@@ -53,7 +56,7 @@ tasks.named('jar') {
 }
 
 tasks.named('run') {
-    jvmArgs = ['--enable-native-access=javafx.media']
+    jvmArgs = ['--enable-native-access=javafx.media', '-Dfile.encoding=COMPAT']
     systemProperty 'antennapod.desktop.version', project.version
     // gradlew :app:run -Pportable=<folder> runs on a separate profile (portable mode): library,
     // downloads and settings in that folder, leaving %APPDATA% and the registry alone

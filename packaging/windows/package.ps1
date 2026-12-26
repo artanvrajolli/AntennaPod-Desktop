@@ -44,7 +44,11 @@ $common = @(
     '--main-jar', "app-$Version.jar",
     '--main-class', 'de.danoeh.antennapod.desktop.Launcher',
     '--icon', 'icons/app.ico',
-    '--java-options', '--enable-native-access=javafx.media'
+    '--java-options', '--enable-native-access=javafx.media',
+    # AWT draws the tray menu, tooltip and balloon through the platform encoding. JDK 18+
+    # defaults file.encoding to UTF-8 (JEP 400), which turns Chinese into boxes there;
+    # COMPAT picks the platform charset (GBK on Chinese Windows) like JDK 17 did.
+    '--java-options', '-Dfile.encoding=COMPAT'
 )
 
 Write-Host "Packaging AntennaPod Desktop $Version"
