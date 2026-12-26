@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
      xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
 
@@ -163,12 +163,14 @@
                  Text="{\ApodLead}Version [ProductVersion] replaces the copy on this PC. Your subscriptions, downloads and playback positions stay as they are.">
           <Condition Action="show">JP_UPGRADABLE_FOUND</Condition>
         </Control>
+        <!-- Middle dot U+00B7, not bullet U+2022: WiX light rejects characters outside the
+             database code page (936 on zh-CN Windows). -->
         <Control Id="Fact1" Type="Text" X="24" Y="152" Width="240" Height="12" Transparent="yes" NoPrefix="yes"
-                 Text="{\ApodMuted}•  Version [ProductVersion]" />
+                 Text="{\ApodMuted}·  Version [ProductVersion]" />
         <Control Id="Fact2" Type="Text" X="24" Y="166" Width="240" Height="12" Transparent="yes" NoPrefix="yes"
-                 Text="{\ApodMuted}•  For your Windows account only, no admin rights needed" />
+                 Text="{\ApodMuted}·  For your Windows account only, no admin rights needed" />
         <Control Id="Fact3" Type="Text" X="24" Y="180" Width="240" Height="12" Transparent="yes" NoPrefix="yes"
-                 Text="{\ApodMuted}•  Your library stays in %APPDATA%\AntennaPod" />
+                 Text="{\ApodMuted}·  Your library stays in %APPDATA%\AntennaPod" />
         <!-- Install comes first in the tab order, so it has the focus as well as Enter -->
         <Control Id="Install" Type="PushButton" X="236" Y="244" Width="60" Height="17" Default="yes" Text="&amp;[ApodVerb]">
           <Publish Event="EndDialog" Value="Return">1</Publish>
